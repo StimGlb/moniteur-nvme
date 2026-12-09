@@ -36,6 +36,8 @@ FIRMWARE=$(tr -d ' ' <"$CTRL/firmware_rev")
 CAPA=$(( $(<"/sys/block/$DISK/size") * 512 ))
 MAXLIEN="$(sed 's/ PCIe//' "$PCI/max_link_speed") ×$(<"$PCI/max_link_width")"
 HWMON=$(echo "$CTRL"/hwmon*)
+# Messages noyau qui concernent le SSD ou son lien PCIe (pas les claviers/souris dont le chemin contient « .pcie »)
+MOTIF_NOYAU='nvme|pcieport|brcm-pcie|pci 0001:|AER'
 
 # Génération PCIe à partir du débit du lien
 gen() { case $1 in 2.5*) echo 1 ;; 5.0*) echo 2 ;; 8.0*) echo 3 ;; 16.0*) echo 4 ;; *) echo "?" ;; esac; }
@@ -116,9 +118,9 @@ depuis() {  # âge en clair d'une date ISO
 # Données lentes (toutes les 10 s) : journal noyau, TRIM, espace, SD de secours
 lent_age=999
 lire_lent() {
-  local motif='nvme|pcie|aer'
+  local motif=$MOTIF_NOYAU
   local suspect='error|timeout|reset|fail|abort|uncorrect|corrected|disabl|offline|i/o'
-  noyau=$(journalctl -k -b --no-pager -q -o short 2>/dev/null | grep -iE "$motif" | grep -iE "$suspect" | grep -viE 'AER: enabled|Kernel command line')
+  noyau=$(journalctl -k -b --no-pager -q -o short 2>/dev/null | grep -iE "$motif" | grep -v ' input: ' | grep -iE "$suspect" | grep -viE 'AER: enabled|Kernel command line')
   n_noyau=$( [[ -n $noyau ]] && printf '%s\n' "$noyau" | wc -l || echo 0)
   local last next res
   last=$(systemctl show fstrim.timer -p LastTriggerUSec --value 2>/dev/null)
@@ -217,7 +219,7 @@ while true; do
   if read -rsn1 -t "$INTERVAL" k; then
     case $k in
       q) exit 0 ;;
-      j) ecran_off; journalctl -k -b --no-pager -q -r 2>/dev/null | grep -iE 'nvme|pcie|aer' | less -R; ecran_on ;;
+      j) ecran_off; journalctl -k -b --no-pager -q -r 2>/dev/null | grep -iE "$MOTIF_NOYAU" | grep -v ' input: ' | less -R; ecran_on ;;
       h) ecran_off; { [[ -r $HISTO ]] && column -s, -t "$HISTO" || echo "Pas encore d'historique ($HISTO)."; } | less; ecran_on ;;
       s) ecran_off; less "$SANTE" 2>/dev/null || { echo "Pas de relevé."; sleep 2; }; ecran_on ;;
     esac
