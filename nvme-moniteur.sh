@@ -206,7 +206,12 @@ while true; do
     printf '              /boot/firmware  %s %s%3s %%%s  %s / %s\n' "$(bar "$bp" 20)" "$(col "$bp" 80 90)" "$bp" "$N" "$(taille "$bu")" "$(taille "$bt")"
     if [[ $trim_res == success ]]; then trim_txt=""; else trim_txt=" ${R}(dernier passage en échec : $trim_res)${N}"; fi
     printf '%sTRIM%s          dernier : %s · prochain : %s%s\n' "$G" "$N" "$trim_last" "$trim_next" "$trim_txt"
-    if [[ -n $sd ]]; then sd_txt="${V}présente${N} ($sd)"; else sd_txt="${J}absente${N}"; fi
+    if [[ -z $sd ]]; then sd_txt="${J}absente${N}"
+    elif [[ -r /var/lib/sd-secours/dernier-echec ]]; then sd_txt="${R}resynchro en échec${N} (journalctl -u sd-secours)"
+    elif [[ -r /var/lib/sd-secours/derniere-reussie ]]; then
+      sd_j=$(( ($(date +%s) - $(</var/lib/sd-secours/derniere-reussie)) / 86400 ))
+      sd_txt="$( (( sd_j > 15 )) && printf %s "$J" || printf %s "$V")à jour il y a ${sd_j} j${N} ($sd)"
+    else sd_txt="${V}présente${N} ($sd)"; fi
     printf '%sDémarrage%s     %s (%s) · SD de secours : %s\n' "$G" "$N" "$(ordre_boot "$s_boot")" "$s_boot" "$sd_txt"
     printf '%sJournal noyau%s %s message(s) NVMe/PCIe suspect(s) depuis le démarrage\n' "$G" "$N" "$(zero "$n_noyau")"
     if (( n_noyau )); then printf '%s%s%s\n' "$D" "$(printf '%s\n' "$noyau" | tail -3 | cut -c1-"$cols")" "$N"; fi
