@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""nvme-sante — relève la santé SMART du SSD NVMe (à lancer en root).
+
+Écrit /run/nvme-sante.json (instantané lisible par tous, lu par nvme-moniteur.sh)
+et ajoute une ligne par jour à /var/lib/nvme-sante/historique.csv (suivi de l'usure).
+Lancé toutes les 10 min par nvme-sante.timer. Installé dans /usr/local/sbin par install.sh.
+"""
+import csv, datetime, json, os, subprocess, sys
+
+DEV = "/dev/nvme0"
+SORTIE = "/run/nvme-sante.json"
+HISTO = "/var/lib/nvme-sante/historique.csv"
+CHAMPS = ["date", "ecrit_unites", "lu_unites", "usure_pct", "heures", "cycles",
+          "arrets_brutaux", "erreurs_media", "temp_c"]
+
+
+def nvme(*args):
+    r = subprocess.run(["nvme", *args, DEV, "-o", "json"], capture_output=True, text=True, timeout=20)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip() or f"nvme {args[0]} : code {r.returncode}")
+    return json.loads(r.stdout)
+
+
+def boot_order():
+    try:
+        r = subprocess.run(["rpi-eeprom-config"], capture_output=True, text=True, timeout=20)
+        for ligne in r.stdout.splitlines():
+            if ligne.startswith("BOOT_ORDER="):
+                return ligne.split("=", 1)[1].strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def main():
+    if os.geteuid() != 0:
+        sys.exit("nvme-sante : à lancer en root")
+    maintenant = datetime.datetime.now().astimezone()
+    etat = {"releve": maintenant.isoformat(timespec="seconds"), "erreur": None}
+    try:
+        smart = nvme("smart-log")
+        ctrl = nvme("id-ctrl")
+        etat["smart"] = smart
+        etat["seuils"] = {"alerte_c": ctrl.get("wctemp", 0) - 273, "critique_c": ctrl.get("cctemp", 0) - 273}
+        etat["boot_order"] = boot_order()
+    except Exception as e:  # le moniteur affichera l'erreur au lieu de planter
+        etat["erreur"] = str(e)
+        smart = None
+
+    tmp = SORTIE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(etat, f, indent=1)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, SORTIE)
+
+    # Historique : une ligne par jour (la première relève de la journée).
+    if smart:
+        os.makedirs(os.path.dirname(HISTO), exist_ok=True)
+        jour = maintenant.date().isoformat()
+        lignes = []
+        if os.path.exists(HISTO):
+            with open(HISTO) as f:
+                lignes = list(csv.DictReader(f))
+        if not lignes or lignes[-1]["date"] != jour:
+            nouveau = not os.path.exists(HISTO)
+            with open(HISTO, "a", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=CHAMPS)
+                if nouveau:
+                    w.writeheader()
+                w.writerow({
+                    "date": jour,
+                    "ecrit_unites": smart["data_units_written"],
+                    "lu_unites": smart["data_units_read"],
+                    "usure_pct": smart["percent_used"],
+                    "heures": smart["power_on_hours"],
+                    "cycles": smart["power_cycles"],
+                    "arrets_brutaux": smart["unsafe_shutdowns"],
+                    "erreurs_media": smart["media_errors"],
+                    "temp_c": smart["temperature"] - 273,
+                })
+            os.chmod(HISTO, 0o644)
+
+
+if __name__ == "__main__":
+    main()

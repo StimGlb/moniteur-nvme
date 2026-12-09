@@ -1,0 +1,8 @@
+[Unit]
+Description=Relevé SMART du SSD NVMe (pour nvme-moniteur)
+ConditionPathExists=/dev/nvme0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nvme-sante
+Nice=10
